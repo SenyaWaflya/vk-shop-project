@@ -1,0 +1,78 @@
+name: vk-smartphone-shop
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: vk_shop
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set a URL-safe DB_PASSWORD}
+    volumes: [shop_pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "shop", "-d", "vk_shop"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?}
+    volumes: [photos:/data]
+  files:
+    build: ../vk-shop-files
+    restart: on-failure
+    depends_on: [minio]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?}
+      MINIO_API_URL: http://minio:9000
+      FILE_KEY: ${FILE_KEY:?}
+    healthcheck: &api
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  backend:
+    build: ../vk-shop-backend
+    command: ["sh","-ec","alembic upgrade head && exec python main.py"]
+    ports: ["127.0.0.1:18501:8000"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://shop:${DB_PASSWORD}@db:5432/vk_shop
+      FILES_URL: http://files:8000
+      FILE_KEY: ${FILE_KEY:?}
+      BOT_KEY: ${BOT_KEY:?}
+      ADMIN_KEY: ${ADMIN_KEY:?}
+      ADMIN_IDS: "${ADMIN_IDS:?}"
+      PAYMENT_MODE: ${PAYMENT_MODE:?}
+      YOOKASSA_SHOP_ID: ${YOOKASSA_SHOP_ID:-}
+      YOOKASSA_SECRET_KEY: ${YOOKASSA_SECRET_KEY:-}
+      RETURN_URL: ${RETURN_URL:-}
+    depends_on:
+      db: {condition: service_healthy}
+      files: {condition: service_healthy}
+    healthcheck: *api
+  bot:
+    build: ../vk-shop-bot
+    profiles: [vk]
+    environment:
+      VK_TOKEN: ${VK_BOT_TOKEN:-}
+      VK_GROUP_ID: ${VK_BOT_GROUP_ID:-0}
+      SERVICE_KEY: ${BOT_KEY:?}
+      SHOP_BACKEND_API_URL: http://backend:8000
+    depends_on:
+      backend: {condition: service_healthy}
+  admin:
+    build: ../vk-shop-admin
+    profiles: [vk]
+    environment:
+      VK_TOKEN: ${VK_ADMIN_TOKEN:-}
+      VK_GROUP_ID: ${VK_ADMIN_GROUP_ID:-0}
+      ADMIN_IDS: "${ADMIN_IDS:?}"
+      SERVICE_KEY: ${ADMIN_KEY:?}
+      SHOP_BACKEND_API_URL: http://backend:8000
+    depends_on:
+      backend: {condition: service_healthy}
+volumes:
+  shop_pg:
+  photos:
