@@ -142,6 +142,21 @@ def main():
                 ).raise_for_status()
         print('Покупатель http://127.0.0.1:18503 · Администратор http://127.0.0.1:18504', flush=True)
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        if '--test' in sys.argv:
+            for name in ('backend', 'files', 'bot', 'admin', 'project'):
+                print(f'Проверка vk-shop-{name}', flush=True)
+                env = os.environ.copy()
+                if name == 'backend':
+                    env['TEST_DATABASE_URL'] = conf['DATABASE_URL']
+                elif name == 'project':
+                    env['SHOP_E2E'] = '1'
+                subprocess.run(
+                    [tool(name, 'python'), '-m', 'pytest', '-q', '--tb=short'],
+                    cwd=ROOT / ('vk-shop-' + name),
+                    env=env,
+                    check=True,
+                )
+            return
         threading.Event().wait()
 
 
